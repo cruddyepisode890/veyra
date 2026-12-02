@@ -185,7 +185,7 @@ using the root `render.yaml` and `Dockerfile`.
 ### Configure and deploy
 
 1. Deploy the repository's web service on Render from the repository root. The blueprint
-   uses `/api/health` as its health check and starts Flask with Gunicorn. Wait for the
+   uses `/health` as its health check and starts Flask with Gunicorn. Wait for the
    image build and service health check to succeed, then copy the service's HTTPS URL.
    The Free blueprint uses Whisper's `tiny` model with CPU int8 inference to reduce
    memory use; choose a larger Render instance before switching `WHISPER_MODEL` to `base`.
@@ -196,7 +196,7 @@ using the root `render.yaml` and `Dockerfile`.
    The proxy forwards it server-to-server; do not put it in frontend variables.
 4. Deploy the Vercel project from the repository root. Its build command is
    `node scripts/build_vercel.mjs` and its output directory is `dist`.
-5. Verify the backend's `/api/health` endpoint directly and the Vercel app's
+5. Verify the backend's `/health` endpoint directly and the Vercel app's
    `/api/health` endpoint through the proxy. The latter is forwarded to Flask.
 
 The relevant environment variables are documented in `.env.example`. The Vercel

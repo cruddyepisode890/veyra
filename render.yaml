@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /api/health
+    healthCheckPath: /health
     envVars:
       - key: PORT
         value: 10000
@@ -16,3 +16,5 @@ services:
         value: /tmp/veyra/voice_profiles
       - key: TTS_OUTPUT_DIR
         value: /tmp/veyra/tts
+      - key: ALLOWED_ORIGINS
+        value: https://veyra-alpha-eight.vercel.app

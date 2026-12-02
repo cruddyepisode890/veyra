@@ -99,6 +99,7 @@ def index():
 
 
 @app.route("/api/health", methods=["GET"])
+@app.route("/health", methods=["GET"])
 def api_health():
     return jsonify({"status": "ok", "enrolled": authenticator.is_enrolled()})
 
