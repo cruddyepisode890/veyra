@@ -27,7 +27,13 @@ from modules.tts_engine import TTSEngine
 
 # ── Bootstrap ─────────────────────────────────────────────────
 app = Flask(__name__)
-CORS(app)
+allowed_origins_env = os.environ.get("ALLOWED_ORIGINS", "").strip()
+cors_origins = (
+    [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
+    if allowed_origins_env and allowed_origins_env != "*"
+    else "*"
+)
+CORS(app, resources={r"/*": {"origins": cors_origins}})
 
 print("\n==========================================")
 print("          Veyra AI -- Starting            ")
@@ -36,8 +42,9 @@ print("==========================================\n")
 print("Initializing Speaker Authenticator ...")
 authenticator = SpeakerAuthenticator()
 
-print("Loading Whisper STT model ...")
-stt_engine = STTEngine(model_name="base")
+whisper_model = os.environ.get("WHISPER_MODEL", "base")
+print(f"Loading Whisper STT model ({whisper_model}) ...")
+stt_engine = STTEngine(model_name=whisper_model)
 
 print("Initializing TTS Engine ...")
 tts_engine = TTSEngine()
@@ -72,10 +79,28 @@ def handle_404(e):
     return render_template("index.html")
 
 
+# ── Auth Hook (Optional Shared Token) ─────────────────────────
+@app.before_request
+def _verify_backend_token():
+    expected_token = os.environ.get("VEYRA_BACKEND_TOKEN", "").strip()
+    if not expected_token:
+        return None
+    if request.path.startswith("/api/") and request.path != "/api/health":
+        provided = request.headers.get("x-veyra-token", "")
+        if provided != expected_token:
+            return jsonify({"success": False, "error": "Unauthorized backend access."}), 401
+    return None
+
+
 # ── Routes ────────────────────────────────────────────────────
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/api/health", methods=["GET"])
+def api_health():
+    return jsonify({"status": "ok", "enrolled": authenticator.is_enrolled()})
 
 
 @app.route("/api/status", methods=["GET"])
@@ -198,7 +223,7 @@ def api_process():
 
         if tts["success"] and tts.get("audio_path"):
             filename = os.path.basename(tts["audio_path"])
-            response["audio_url"] = f"/static/audio/tts/{filename}"
+            response["audio_url"] = f"/api/tts-audio?filename={filename}"
 
         return jsonify(response)
     except Exception as exc:
@@ -209,13 +234,24 @@ def api_process():
 
 @app.route("/api/tts-audio", methods=["GET"])
 def api_tts_audio():
+    filename = request.args.get("filename", "")
     path = request.args.get("path", "")
-    if not path:
-        filename = request.args.get("filename", "")
-        if filename:
-            path = os.path.join(UPLOAD_DIR, "tts", filename)
-    if path and os.path.isfile(path):
-        return send_file(path, mimetype="audio/wav")
+    tts_dir = os.path.abspath(tts_engine.output_dir)
+    resolved_path = ""
+
+    if filename:
+        safe_name = os.path.basename(filename)
+        resolved_path = os.path.join(tts_dir, safe_name)
+    elif path:
+        safe_name = os.path.basename(path)
+        candidate = os.path.join(tts_dir, safe_name)
+        if os.path.isfile(candidate):
+            resolved_path = candidate
+        elif os.path.isfile(path) and os.path.abspath(path).startswith(tts_dir):
+            resolved_path = path
+
+    if resolved_path and os.path.isfile(resolved_path):
+        return send_file(resolved_path, mimetype="audio/wav")
     return jsonify({"error": "Audio not found."}), 404
 
 
@@ -229,5 +265,6 @@ def api_delete_profile():
 
 # ── Entry-point ───────────────────────────────────────────────
 if __name__ == "__main__":
-    app.run(debug=False, use_reloader=False, host="0.0.0.0", port=5000)
+    port = int(os.environ.get("PORT", 5000))
+    app.run(debug=False, use_reloader=False, host="0.0.0.0", port=port)
 

@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: veyra-ai-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: WHISPER_MODEL
+        value: base
+      - key: SPEAKER_THRESHOLD
+        value: 0.75
+      - key: VOICE_PROFILE_DIR
+        value: /tmp/veyra/voice_profiles
+      - key: TTS_OUTPUT_DIR
+        value: /tmp/veyra/tts

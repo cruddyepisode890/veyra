@@ -18,10 +18,19 @@ class TTSEngine:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._output_dir = os.path.join(
-            os.path.dirname(os.path.dirname(__file__)), "static", "audio", "tts"
+        self._output_dir = os.environ.get(
+            "TTS_OUTPUT_DIR",
+            os.path.join(
+                os.path.dirname(os.path.dirname(__file__)),
+                "static", "audio", "tts",
+            ),
         )
         os.makedirs(self._output_dir, exist_ok=True)
+
+    @property
+    def output_dir(self) -> str:
+        """Directory where synthesized TTS WAV files are stored."""
+        return self._output_dir
 
     def synthesize(self, text: str, output_path: str | None = None) -> dict:
         """

@@ -1,0 +1,14 @@
+.git/
+.github/
+.vercel/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+bin/
+dist/
+voice_profiles/
+static/audio/tts/*
+!static/audio/tts/.gitkeep

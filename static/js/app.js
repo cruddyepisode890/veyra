@@ -6,10 +6,14 @@
  */
 
 // ── API Base ──────────────────────────────────────────────────
-// Automatically connects to Flask on port 5000 if HTML is opened via Live Preview or file://
-const API_BASE = (window.location.protocol === "file:" || (window.location.port && window.location.port !== "5000"))
-  ? "http://127.0.0.1:5000"
-  : "";
+// Use same-origin `/api/*` in production (Vercel / Flask) and local `vercel dev`.
+// Only fall back to 127.0.0.1:5000 when opened directly via file:// or a static dev preview port.
+const isFileProtocol = window.location.protocol === "file:";
+const isLocalHost = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+const isLivePreviewPort = isLocalHost && ["5500", "5501", "8080", "5173", "4173"].includes(window.location.port);
+const API_BASE = window.VEYRA_API_BASE
+  ? window.VEYRA_API_BASE.replace(/\/+$/, "")
+  : (isFileProtocol || isLivePreviewPort ? "http://127.0.0.1:5000" : "");
 
 // ── State ────────────────────────────────────────────────────
 const state = {
@@ -61,9 +65,24 @@ async function checkStatus() {
   const text = $("#status-text");
   try {
     const res = await fetch(`${API_BASE}/api/status`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    state.enrolled = data.enrolled;
+    const contentType = res.headers.get("content-type") || "";
+    const data = contentType.includes("application/json") ? await res.json() : null;
+
+    if (!res.ok) {
+      const detail = data?.error || `HTTP ${res.status}`;
+      if (dot) dot.classList.add("offline");
+      if (text) {
+        text.textContent = data?.status === "backend_unconfigured"
+          ? "Backend URL Not Set"
+          : "Backend Unavailable";
+      }
+      log("error", detail);
+      updateProfileUI();
+      updateMicUI();
+      return;
+    }
+
+    state.enrolled = Boolean(data?.enrolled);
     if (dot) dot.classList.remove("offline");
     if (text) text.textContent = "System Ready";
     updateProfileUI();
@@ -71,7 +90,10 @@ async function checkStatus() {
   } catch (err) {
     if (dot) dot.classList.add("offline");
     if (text) text.textContent = "Backend Offline";
-    log("error", "Cannot reach backend. Make sure python app.py is running.");
+    const hint = (isLocalHost || isFileProtocol)
+      ? "Cannot reach backend. Make sure python app.py is running."
+      : `Cannot reach backend API (${err.message}).`;
+    log("error", hint);
   }
 }
 

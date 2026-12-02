@@ -40,3 +40,29 @@ static/audio/tts/*.wav
 .DS_Store
 Thumbs.db
 *.log
+
+# Build & local tools
+dist/
+bin/
+.vercel/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Voice biometric profiles
+voice_profiles/
+
+# Generated audio
+static/audio/tts/
+
+# IDE
+.vscode/
+.idea/

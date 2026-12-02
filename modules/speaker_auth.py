@@ -17,8 +17,11 @@ from pathlib import Path
 
 
 # ── Configuration ─────────────────────────────────────────────
-PROFILE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "voice_profiles")
-SIMILARITY_THRESHOLD = 0.75          # minimum cosine similarity to accept
+PROFILE_DIR = os.environ.get(
+    "VOICE_PROFILE_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), "voice_profiles")
+)
+SIMILARITY_THRESHOLD = float(os.environ.get("SPEAKER_THRESHOLD", "0.75"))  # minimum cosine similarity to accept
 EMBEDDING_DIM = 256                  # d-vector dimensionality
 TARGET_SR = 16000                    # Resemblyzer's native sample rate
 

@@ -1,0 +1,20 @@
+# Exclude Python ML runtime, local binaries, and runtime data from Vercel upload.
+# The Python ML backend is deployed separately via Dockerfile (Render / HF Spaces / Railway).
+app.py
+modules/
+requirements.txt
+Dockerfile
+render.yaml
+bin/
+voice_profiles/
+static/audio/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.git/
+.github/
+.venv/
+venv/
+dist/
+README.md

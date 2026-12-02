@@ -175,6 +175,43 @@ python app.py
 
 ---
 
+## Production Deployment (Vercel + Render)
+
+The frontend is static HTML, CSS, and JavaScript (not a Vite application). Vercel builds
+`templates/index.html` and `static/` into `dist/`; `vercel.json` routes `/api/*` through
+the server-side proxy in `api/proxy.js`. Deploy the Flask/AI backend separately on Render
+using the root `render.yaml` and `Dockerfile`.
+
+### Configure and deploy
+
+1. Deploy the repository's web service on Render from the repository root. The blueprint
+   uses `/api/health` as its health check and starts Flask with Gunicorn. Wait for the
+   image build and service health check to succeed, then copy the service's HTTPS URL.
+2. Set `VEYRA_BACKEND_URL` in the Vercel project's Production environment to that
+   backend URL (no trailing slash). Vercel's `/api/*` proxy keeps browser requests
+   same-origin, so this frontend does not use `VITE_API_URL`.
+3. Optionally set the same high-entropy `VEYRA_BACKEND_TOKEN` in both Render and Vercel.
+   The proxy forwards it server-to-server; do not put it in frontend variables.
+4. Deploy the Vercel project from the repository root. Its build command is
+   `node scripts/build_vercel.mjs` and its output directory is `dist`.
+5. Verify the backend's `/api/health` endpoint directly and the Vercel app's
+   `/api/health` endpoint through the proxy. The latter is forwarded to Flask.
+
+The relevant environment variables are documented in `.env.example`. The Vercel
+frontend only needs `VEYRA_BACKEND_URL` (and optionally `VEYRA_BACKEND_TOKEN`); the
+Render service uses `PORT`, `WHISPER_MODEL`, `SPEAKER_THRESHOLD`, `VOICE_PROFILE_DIR`,
+and `TTS_OUTPUT_DIR`.
+
+Render's free service filesystem is ephemeral and the service may sleep. Voice profiles
+and generated audio are stored under `/tmp/veyra` by the included blueprint, so they
+will not survive service restarts or redeployments. Use a paid service with a persistent
+disk and point `VOICE_PROFILE_DIR` and `TTS_OUTPUT_DIR` to that disk if profile
+retention is required. Whisper inference on a CPU-only service can also be slow and may
+exceed Vercel's function timeout; test with real audio after deployment and use a
+sufficiently provisioned backend and Vercel plan if longer processing is needed.
+
+---
+
 ## Usage Guide
 
 ### 1. Voice Enrollment

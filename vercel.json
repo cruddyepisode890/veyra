@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "node scripts/build_vercel.mjs",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/proxy.js": {
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/proxy?path=$1"
+    },
+    {
+      "source": "/static/audio/tts/(.*)",
+      "destination": "/api/proxy?path=tts-audio&filename=$1"
+    }
+  ]
+}
