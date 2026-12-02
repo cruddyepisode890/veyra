@@ -3,7 +3,7 @@ flask-cors
 webrtcvad-wheels
 resemblyzer
 noisereduce
-openai-whisper
+faster-whisper
 pyttsx3
 numpy<2
 scipy

@@ -27,7 +27,7 @@ VEYRA AI is a personalized voice assistant designed to respond **only** to an au
 
 - **Speaker Authentication** — verifies identity via d-vector voice embeddings
 - **Noise Suppression** — cleans audio using spectral gating
-- **Speech Recognition** — transcribes speech using OpenAI Whisper
+- **Speech Recognition** — transcribes speech with Whisper through Faster-Whisper
 - **Natural Language Processing** — understands intent via rule-based pattern matching
 - **Text-to-Speech** — generates spoken responses using pyttsx3
 
@@ -42,7 +42,7 @@ The project demonstrates how modern speech AI technologies can be integrated to 
 | 🔐 **Voice Enrollment** | Record 5 voice samples to create a unique voice profile |
 | 🔍 **Speaker Verification** | Real-time identity check via cosine similarity on d-vector embeddings |
 | 🔇 **Noise Suppression** | Spectral gating removes background noise before processing |
-| 📝 **Speech-to-Text** | OpenAI Whisper base model for accurate transcription |
+| 📝 **Speech-to-Text** | Whisper transcription with CPU int8 inference |
 | 🧠 **Intent Recognition** | 13 supported intents (time, date, math, jokes, greetings, etc.) |
 | 🔊 **Text-to-Speech** | Offline speech synthesis for responses |
 | 🎨 **Premium Web UI** | Dark glassmorphism design with real-time pipeline visualization |
@@ -73,7 +73,7 @@ The project demonstrates how modern speech AI technologies can be integrated to 
 │      └→ D-vector embedding → Cosine similarity ≥ 0.75       │
 │      └→ If FAIL → return "Access Denied"                    │
 │                         ▼                                    │
-│  ❸ Speech-to-Text (OpenAI Whisper)                          │
+│  ❸ Speech-to-Text (Faster-Whisper)                          │
 │      └→ Transcribe cleaned audio to text                     │
 │                         ▼                                    │
 │  ❹ NLP Intent Recognition (Rule-based)                      │
@@ -96,7 +96,7 @@ The project demonstrates how modern speech AI technologies can be integrated to 
 | Backend | Flask (Python) | 3.x | REST API server |
 | Speaker Auth | Resemblyzer | 0.1.3+ | D-vector speaker embeddings (256-dim) |
 | Noise Reduction | noisereduce | 3.x | Spectral gating noise suppression |
-| Speech-to-Text | OpenAI Whisper | latest | Transformer-based ASR (base model) |
+| Speech-to-Text | Faster-Whisper | latest | CPU int8 Whisper inference |
 | NLP | Custom rule engine | — | Regex-based intent classification |
 | Text-to-Speech | pyttsx3 | 2.90+ | Offline TTS via system SAPI5 / espeak |
 | Audio I/O | soundfile, scipy, librosa | — | WAV read/write, audio processing |
@@ -171,7 +171,7 @@ python app.py
 # Navigate to: http://localhost:5000
 ```
 
-> **Note:** The first run will download the Whisper `base` model (~140 MB) and the Resemblyzer speaker encoder. This is a one-time download.
+> **Note:** The first run will download the selected Faster-Whisper model and the Resemblyzer speaker encoder. This is a one-time download.
 
 ---
 
@@ -187,8 +187,8 @@ using the root `render.yaml` and `Dockerfile`.
 1. Deploy the repository's web service on Render from the repository root. The blueprint
    uses `/api/health` as its health check and starts Flask with Gunicorn. Wait for the
    image build and service health check to succeed, then copy the service's HTTPS URL.
-   The Free blueprint uses Whisper's `tiny` model to stay within its 512 MiB memory
-   limit; choose a larger Render instance before switching `WHISPER_MODEL` to `base`.
+   The Free blueprint uses Whisper's `tiny` model with CPU int8 inference to reduce
+   memory use; choose a larger Render instance before switching `WHISPER_MODEL` to `base`.
 2. Set `VEYRA_BACKEND_URL` in the Vercel project's Production environment to that
    backend URL (no trailing slash). Vercel's `/api/*` proxy keeps browser requests
    same-origin, so this frontend does not use `VITE_API_URL`.
@@ -270,7 +270,7 @@ sufficiently provisioned backend and Vercel plan if longer processing is needed.
 
 ### 3. Speech-to-Text (`stt_engine.py`)
 
-- **Model:** OpenAI Whisper (base, ~74M parameters)
+- **Model:** Faster-Whisper (base by default, CPU int8 inference)
 - **Input:** 16 kHz mono WAV
 - **Features:** Multi-language support (locked to English), robust to noise
 - **Output:** Transcribed text string

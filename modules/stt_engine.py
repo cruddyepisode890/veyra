@@ -1,21 +1,21 @@
 """
 VEYRA AI — Speech-to-Text Engine
-Uses OpenAI Whisper for high-accuracy offline transcription.
+Uses Faster-Whisper for CPU int8 offline transcription.
 
 IMPORTANT: Audio is passed as a numpy array directly to Whisper,
-completely bypassing the ffmpeg requirement.
+so audio decoding does not require the ffmpeg executable.
 """
 
 import math
 import traceback
 import numpy as np
 from scipy.signal import resample_poly
-import whisper
+from faster_whisper import WhisperModel
 
 
 class STTEngine:
     """
-    Wraps OpenAI Whisper for single-utterance transcription.
+    Wraps Faster-Whisper for single-utterance transcription.
 
     Audio is always passed as a float32 numpy array at 16 kHz so that
     Whisper never shells out to ffmpeg (which may not be installed).
@@ -23,7 +23,13 @@ class STTEngine:
 
     def __init__(self, model_name: str = "base"):
         print(f"    -> Downloading / loading Whisper '{model_name}' model ...")
-        self.model = whisper.load_model(model_name)
+        self.model = WhisperModel(
+            model_name,
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=1,
+            num_workers=1,
+        )
 
     def transcribe(self, audio_data: np.ndarray, sample_rate: int = 16000) -> dict:
         """
@@ -70,15 +76,15 @@ class STTEngine:
             if audio_data.size < 1600:
                 return {"success": True, "text": "", "language": "en"}
 
-            # ── Transcribe via numpy array — no ffmpeg needed ────
-            result = self.model.transcribe(
-                audio_data,       # numpy array, NOT a file path
-                fp16=False,
+            # ── Transcribe via numpy array — no ffmpeg executable needed ──
+            segments, info = self.model.transcribe(
+                audio_data,
+                beam_size=1,
                 language="en",
             )
 
-            text = result.get("text", "").strip()
-            language = result.get("language", "en")
+            text = "".join(segment.text for segment in segments).strip()
+            language = info.language or "en"
 
             return {"success": True, "text": text, "language": language}
 
