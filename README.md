@@ -187,6 +187,8 @@ using the root `render.yaml` and `Dockerfile`.
 1. Deploy the repository's web service on Render from the repository root. The blueprint
    uses `/api/health` as its health check and starts Flask with Gunicorn. Wait for the
    image build and service health check to succeed, then copy the service's HTTPS URL.
+   The Free blueprint uses Whisper's `tiny` model to stay within its 512 MiB memory
+   limit; choose a larger Render instance before switching `WHISPER_MODEL` to `base`.
 2. Set `VEYRA_BACKEND_URL` in the Vercel project's Production environment to that
    backend URL (no trailing slash). Vercel's `/api/*` proxy keeps browser requests
    same-origin, so this frontend does not use `VITE_API_URL`.

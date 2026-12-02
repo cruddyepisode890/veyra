@@ -9,7 +9,7 @@ services:
       - key: PORT
         value: 10000
       - key: WHISPER_MODEL
-        value: base
+        value: tiny
       - key: SPEAKER_THRESHOLD
         value: 0.75
       - key: VOICE_PROFILE_DIR
