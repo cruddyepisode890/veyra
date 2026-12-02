@@ -6,7 +6,6 @@ Uses pyttsx3 for offline, zero-latency speech synthesis.
 import os
 import tempfile
 import threading
-import pyttsx3
 
 
 class TTSEngine:
@@ -51,6 +50,8 @@ class TTSEngine:
 
         try:
             with self._lock:
+                import pyttsx3
+
                 engine = pyttsx3.init()
                 engine.setProperty("rate", 160)       # words per minute
                 engine.setProperty("volume", 0.9)

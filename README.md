@@ -117,7 +117,10 @@ veyra-ai/
 │   ├── noise_suppression.py    # Spectral gating denoiser
 │   ├── stt_engine.py           # Whisper speech-to-text
 │   ├── nlp_engine.py           # Intent recognition & responses
-│   └── tts_engine.py           # pyttsx3 text-to-speech
+│   ├── tts_engine.py           # pyttsx3 text-to-speech
+│   ├── ai_worker.py            # Isolated short-lived model worker
+│   ├── worker_client.py        # Flask-to-worker process bridge
+│   └── memory_monitor.py       # RSS logging
 │
 ├── templates/
 │   └── index.html              # Main dashboard page
@@ -173,6 +176,13 @@ python app.py
 
 > **Note:** The first run will download the selected Faster-Whisper model and the Resemblyzer speaker encoder. This is a one-time download.
 
+The Flask process does not load the ML runtimes at startup. Enrollment and speaker
+verification/noise suppression run in a short-lived worker, followed by a separate
+short-lived transcription worker. This keeps the large PyTorch and CTranslate2 runtimes
+from occupying memory at the same time. It adds model-startup latency to each AI request;
+health and status checks remain lightweight. AI requests are serialized and audio uploads
+are limited to 30 seconds and 4 MiB by default.
+
 ---
 
 ## Production Deployment (Vercel + Render)
@@ -188,7 +198,10 @@ using the root `render.yaml` and `Dockerfile`.
    uses `/health` as its health check and starts Flask with Gunicorn. Wait for the
    image build and service health check to succeed, then copy the service's HTTPS URL.
    The Free blueprint uses Whisper's `tiny` model with CPU int8 inference to reduce
-   memory use; choose a larger Render instance before switching `WHISPER_MODEL` to `base`.
+   memory use. Gunicorn uses one worker and two threads; the AI endpoints allow one
+   heavy request at a time. The app logs per-process RSS before, during, and after model
+   work, but confirm aggregate memory in Render's metrics because the worker is a child
+   process.
 2. Set `VEYRA_BACKEND_URL` in the Vercel project's Production environment to that
    backend URL (no trailing slash). Vercel's `/api/*` proxy keeps browser requests
    same-origin, so this frontend does not use `VITE_API_URL`.
@@ -202,7 +215,7 @@ using the root `render.yaml` and `Dockerfile`.
 The relevant environment variables are documented in `.env.example`. The Vercel
 frontend only needs `VEYRA_BACKEND_URL` (and optionally `VEYRA_BACKEND_TOKEN`); the
 Render service uses `PORT`, `WHISPER_MODEL`, `SPEAKER_THRESHOLD`, `VOICE_PROFILE_DIR`,
-and `TTS_OUTPUT_DIR`.
+`TTS_OUTPUT_DIR`, and `MAX_UPLOAD_BYTES`.
 
 Render's free service filesystem is ephemeral and the service may sleep. Voice profiles
 and generated audio are stored under `/tmp/veyra` by the included blueprint, so they

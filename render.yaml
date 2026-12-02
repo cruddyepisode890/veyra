@@ -10,6 +10,8 @@ services:
         value: 10000
       - key: WHISPER_MODEL
         value: tiny
+      - key: MAX_UPLOAD_BYTES
+        value: 4194304
       - key: SPEAKER_THRESHOLD
         value: 0.75
       - key: VOICE_PROFILE_DIR

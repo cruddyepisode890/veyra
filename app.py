@@ -11,22 +11,30 @@ Main entry-point.  Exposes REST endpoints consumed by the browser UI:
     DELETE /api/delete-profile → Remove stored voice profile
 """
 
-import io
+import logging
 import os
+import threading
+from functools import wraps
 
 import numpy as np
 import soundfile as sf
 from flask import Flask, render_template, request, jsonify, send_file
 from flask_cors import CORS
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from modules.speaker_auth import SpeakerAuthenticator
-from modules.noise_suppression import suppress_noise, estimate_noise_level
 from modules.stt_engine import STTEngine
 from modules.nlp_engine import recognize_intent
 from modules.tts_engine import TTSEngine
+from modules.memory_monitor import track_rss
+
+logging.basicConfig(level=logging.INFO)
 
 # ── Bootstrap ─────────────────────────────────────────────────
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = int(
+    os.environ.get("MAX_UPLOAD_BYTES", str(4 * 1024 * 1024))
+)
 allowed_origins_env = os.environ.get("ALLOWED_ORIGINS", "").strip()
 cors_origins = (
     [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
@@ -39,30 +47,59 @@ print("\n==========================================")
 print("          Veyra AI -- Starting            ")
 print("==========================================\n")
 
-print("Initializing Speaker Authenticator ...")
 authenticator = SpeakerAuthenticator()
-
-whisper_model = os.environ.get("WHISPER_MODEL", "base")
-print(f"Loading Whisper STT model ({whisper_model}) ...")
-stt_engine = STTEngine(model_name=whisper_model)
-
-print("Initializing TTS Engine ...")
+stt_engine = STTEngine(model_name=os.environ.get("WHISPER_MODEL", "tiny"))
 tts_engine = TTSEngine()
 
-print("\nAll modules loaded -- Veyra AI is ready!\n")
+print("AI models will load in isolated workers when required.\n")
 
 UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "static", "audio")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+MAX_AUDIO_DURATION_SECONDS = 30
+_AI_REQUEST_LOCK = threading.BoundedSemaphore(1)
+
+
+def _single_ai_request(operation: str):
+    def decorate(handler):
+        @wraps(handler)
+        def wrapped(*args, **kwargs):
+            if not _AI_REQUEST_LOCK.acquire(blocking=False):
+                return jsonify({
+                    "success": False,
+                    "error": "Another AI request is being processed. Please retry shortly.",
+                }), 503
+            try:
+                with track_rss(operation):
+                    return handler(*args, **kwargs)
+            finally:
+                _AI_REQUEST_LOCK.release()
+
+        return wrapped
+
+    return decorate
 
 
 # ── Helpers ───────────────────────────────────────────────────
 def _read_audio(file_storage) -> tuple[np.ndarray | None, int, str | None]:
     """Read a WAV from a Flask FileStorage object."""
     try:
-        data, sr = sf.read(io.BytesIO(file_storage.read()))
+        file_storage.stream.seek(0)
+        info = sf.info(file_storage.stream)
+        if info.samplerate <= 0:
+            return None, 16000, "Audio has an invalid sample rate."
+        duration = info.frames / info.samplerate
+        if duration > MAX_AUDIO_DURATION_SECONDS:
+            return (
+                None,
+                16000,
+                f"Audio must be {MAX_AUDIO_DURATION_SECONDS} seconds or shorter.",
+            )
+
+        file_storage.stream.seek(0)
+        data, sr = sf.read(file_storage.stream, dtype="float32")
         if data.ndim > 1:                       # stereo → mono
-            data = np.mean(data, axis=1)
-        return data.astype(np.float32), sr, None
+            data = np.mean(data, axis=1, dtype=np.float32)
+        return data, sr, None
     except Exception as exc:
         return None, 16000, str(exc)
 
@@ -77,6 +114,17 @@ def handle_404(e):
     if request.path.startswith("/api/"):
         return jsonify({"success": False, "message": "API route not found", "error": str(e)}), 404
     return render_template("index.html")
+
+
+@app.errorhandler(413)
+def handle_413(_error):
+    return jsonify({
+        "success": False,
+        "error": (
+            "Upload is too large. The maximum request size is "
+            f"{app.config['MAX_CONTENT_LENGTH'] / (1024 * 1024):g} MiB."
+        ),
+    }), 413
 
 
 # ── Auth Hook (Optional Shared Token) ─────────────────────────
@@ -113,6 +161,7 @@ def api_status():
 
 
 @app.route("/api/enroll", methods=["POST"])
+@_single_ai_request("voice_enrollment_request")
 def api_enroll():
     """Accept multiple audio files and build a voice profile."""
     try:
@@ -120,9 +169,8 @@ def api_enroll():
         rate = 16000
 
         for key in sorted(request.files):
-            audio, sr, err = _read_audio(request.files[key])
+            audio, sr, _ = _read_audio(request.files[key])
             if audio is not None and audio.size > 0:
-                audio = suppress_noise(audio, sr)
                 samples.append(audio)
                 rate = sr
 
@@ -135,6 +183,8 @@ def api_enroll():
         result = authenticator.enroll(samples, rate)
         status = 200 if result["success"] else 400
         return jsonify(result), status
+    except RequestEntityTooLarge:
+        raise
     except Exception as exc:
         import traceback
         traceback.print_exc()
@@ -142,6 +192,7 @@ def api_enroll():
 
 
 @app.route("/api/process", methods=["POST"])
+@_single_ai_request("voice_command_request")
 def api_process():
     """
     Full voice-command pipeline:
@@ -159,13 +210,13 @@ def api_process():
         if err or audio is None:
             return jsonify({"success": False, "error": err or "Invalid audio data."}), 400
 
-        # 1 — Noise suppression
-        db_before = estimate_noise_level(audio)
-        cleaned = suppress_noise(audio, sr)
-        db_after = estimate_noise_level(cleaned)
-
-        # 2 — Speaker verification
-        auth = authenticator.verify(cleaned, sr)
+        # Noise suppression and speaker verification share one short-lived worker.
+        speaker_result = authenticator.verify_with_denoising(audio, sr)
+        auth = speaker_result["auth"]
+        cleaned = speaker_result["cleaned_audio"]
+        db_before = speaker_result["before_db"]
+        db_after = speaker_result["after_db"]
+        del audio
 
         if not auth["authorized"]:
             return jsonify({
@@ -184,7 +235,10 @@ def api_process():
             })
 
         # 3 — Speech-to-text
-        stt = stt_engine.transcribe(cleaned, sr)
+        try:
+            stt = stt_engine.transcribe(cleaned, sr)
+        finally:
+            del cleaned, speaker_result
         if not stt["success"]:
             err_msg = stt.get("error", "Unknown error")
             print(f"[STT Error] {err_msg}")
@@ -227,6 +281,8 @@ def api_process():
             response["audio_url"] = f"/api/tts-audio?filename={filename}"
 
         return jsonify(response)
+    except RequestEntityTooLarge:
+        raise
     except Exception as exc:
         import traceback
         traceback.print_exc()

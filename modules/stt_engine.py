@@ -7,10 +7,13 @@ so audio decoding does not require the ffmpeg executable.
 """
 
 import math
+import os
+import tempfile
 import traceback
 import numpy as np
-from scipy.signal import resample_poly
-from faster_whisper import WhisperModel
+
+from modules.memory_monitor import track_rss
+from modules.worker_client import run_ai_worker
 
 
 class STTEngine:
@@ -21,15 +24,24 @@ class STTEngine:
     Whisper never shells out to ffmpeg (which may not be installed).
     """
 
-    def __init__(self, model_name: str = "base"):
-        print(f"    -> Downloading / loading Whisper '{model_name}' model ...")
-        self.model = WhisperModel(
-            model_name,
-            device="cpu",
-            compute_type="int8",
-            cpu_threads=1,
-            num_workers=1,
-        )
+    def __init__(self, model_name: str = "tiny"):
+        self.model_name = model_name
+        self._in_worker = os.environ.get("VEYRA_AI_WORKER") == "1"
+        self._model = None
+
+    def _get_model(self):
+        if self._model is None:
+            with track_rss("whisper_model_initialization"):
+                from faster_whisper import WhisperModel
+
+                self._model = WhisperModel(
+                    self.model_name,
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=1,
+                    num_workers=1,
+                )
+        return self._model
 
     def transcribe(self, audio_data: np.ndarray, sample_rate: int = 16000) -> dict:
         """
@@ -42,6 +54,20 @@ class STTEngine:
         Returns:
             dict with ``success``, ``text``, and ``language``.
         """
+        if audio_data is None or audio_data.size == 0:
+            return {"success": True, "text": "", "language": "en"}
+
+        if not self._in_worker:
+            with tempfile.TemporaryDirectory(prefix="veyra-transcribe-") as directory:
+                audio_path = os.path.join(directory, "audio.npy")
+                np.save(audio_path, audio_data, allow_pickle=False)
+                return run_ai_worker(
+                    "transcribe",
+                    self.model_name,
+                    str(sample_rate),
+                    audio_path,
+                )
+
         try:
             # ── Guard: empty / None ──────────────────────────────
             if audio_data is None or audio_data.size == 0:
@@ -62,6 +88,8 @@ class STTEngine:
             # ── Resample to 16 kHz (Whisper's native rate) ───────
             target_sr = 16000
             if sample_rate != target_sr and audio_data.size > 0:
+                from scipy.signal import resample_poly
+
                 gcd = math.gcd(int(sample_rate), target_sr)
                 up = target_sr // gcd
                 down = int(sample_rate) // gcd
@@ -77,7 +105,7 @@ class STTEngine:
                 return {"success": True, "text": "", "language": "en"}
 
             # ── Transcribe via numpy array — no ffmpeg executable needed ──
-            segments, info = self.model.transcribe(
+            segments, info = self._get_model().transcribe(
                 audio_data,
                 beam_size=1,
                 language="en",

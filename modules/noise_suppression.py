@@ -5,8 +5,6 @@ before speaker verification and transcription.
 """
 
 import numpy as np
-import noisereduce as nr
-
 
 def suppress_noise(
     audio_data: np.ndarray,
@@ -31,18 +29,21 @@ def suppress_noise(
     if audio_data.size == 0 or audio_data.size < 2048:
         return audio_data.astype(np.float32)
 
-    try:
-        reduced = nr.reduce_noise(
-            y=audio_data.astype(np.float32),
-            sr=sample_rate,
-            prop_decrease=prop_decrease,
-            stationary=True,
-            n_fft=2048,
-            hop_length=512,
-        )
-        return reduced.astype(np.float32)
-    except Exception:
-        return audio_data.astype(np.float32)
+    import noisereduce as nr
+
+    reduced = nr.reduce_noise(
+        y=audio_data.astype(np.float32),
+        sr=sample_rate,
+        prop_decrease=prop_decrease,
+        stationary=True,
+        n_fft=2048,
+        hop_length=512,
+        chunk_size=160000,
+        padding=16000,
+        n_jobs=1,
+        use_torch=False,
+    )
+    return reduced.astype(np.float32)
 
 
 def estimate_noise_level(audio_data: np.ndarray) -> float:

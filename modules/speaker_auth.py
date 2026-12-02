@@ -9,11 +9,13 @@ by falling back to simple resampling + normalization when VAD fails.
 
 import os
 import json
+import tempfile
 import traceback
 import numpy as np
-import librosa
-from resemblyzer import VoiceEncoder
-from pathlib import Path
+from collections.abc import Iterable
+
+from modules.worker_client import run_ai_worker
+from modules.memory_monitor import track_rss
 
 
 # ── Configuration ─────────────────────────────────────────────
@@ -41,6 +43,8 @@ def _safe_preprocess(audio: np.ndarray, source_sr: int) -> np.ndarray:
 
     # Resample to 16 kHz first (resemblyzer expects this)
     if source_sr != TARGET_SR:
+        import librosa
+
         audio = librosa.resample(audio, orig_sr=source_sr, target_sr=TARGET_SR)
 
     # Normalise volume (simple peak normalisation)
@@ -50,6 +54,7 @@ def _safe_preprocess(audio: np.ndarray, source_sr: int) -> np.ndarray:
 
     try:
         from resemblyzer import preprocess_wav
+
         processed = preprocess_wav(audio, source_sr=TARGET_SR)
         if processed is not None and len(processed) > 0:
             return processed
@@ -75,8 +80,8 @@ class SpeakerAuthenticator:
     """
 
     def __init__(self):
-        print("    -> Loading speaker encoder model ...")
-        self.encoder = VoiceEncoder()
+        self._in_worker = os.environ.get("VEYRA_AI_WORKER") == "1"
+        self._encoder = None
         os.makedirs(PROFILE_DIR, exist_ok=True)
         self.profile_path = os.path.join(PROFILE_DIR, "authorized_user.npy")
         self.meta_path = os.path.join(PROFILE_DIR, "profile_meta.json")
@@ -84,6 +89,16 @@ class SpeakerAuthenticator:
         self._load_profile()
 
     # ── internal helpers ──────────────────────────────────────
+    def _get_encoder(self):
+        if self._encoder is None:
+            with track_rss("speaker_model_initialization"):
+                import torch
+                from resemblyzer import VoiceEncoder
+
+                torch.set_num_threads(1)
+                self._encoder = VoiceEncoder()
+        return self._encoder
+
     def _load_profile(self):
         if os.path.exists(self.profile_path):
             self._profile_embedding = np.load(self.profile_path)
@@ -92,10 +107,11 @@ class SpeakerAuthenticator:
     def _embed(self, audio: np.ndarray, sr: int) -> np.ndarray | None:
         """Return 256-dim embedding, or None if audio is too short."""
         try:
+            encoder = self._get_encoder()
             processed = _safe_preprocess(audio, source_sr=sr)
             if len(processed) < 1600:            # < 0.1 s at 16 kHz
                 return None
-            return self.encoder.embed_utterance(processed)
+            return encoder.embed_utterance(processed)
         except Exception:
             traceback.print_exc()
             return None
@@ -104,7 +120,7 @@ class SpeakerAuthenticator:
     def is_enrolled(self) -> bool:
         return self._profile_embedding is not None
 
-    def enroll(self, audio_samples: list[np.ndarray], sample_rate: int = 16000) -> dict:
+    def enroll(self, audio_samples: Iterable[np.ndarray], sample_rate: int = 16000) -> dict:
         """
         Create a voice profile from multiple audio samples.
 
@@ -115,24 +131,38 @@ class SpeakerAuthenticator:
         Returns:
             dict with ``success``, ``message``, and ``num_samples``.
         """
-        embeddings = []
+        if not self._in_worker:
+            with tempfile.TemporaryDirectory(prefix="veyra-enroll-") as directory:
+                sample_paths = []
+                for index, audio in enumerate(audio_samples):
+                    path = os.path.join(directory, f"sample_{index}.npy")
+                    np.save(path, audio, allow_pickle=False)
+                    sample_paths.append(path)
+                result = run_ai_worker("enroll", str(sample_rate), *sample_paths)
+                if result.get("success"):
+                    self._load_profile()
+                return result
+
+        embedding_sum = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+        valid_samples = 0
         for audio in audio_samples:
             emb = self._embed(audio, sample_rate)
             if emb is not None:
-                embeddings.append(emb)
+                embedding_sum += emb
+                valid_samples += 1
 
-        if len(embeddings) < 2:
+        if valid_samples < 2:
             return {
                 "success": False,
                 "message": "Not enough valid audio samples. Please speak clearly for at least 2 seconds per sample.",
             }
 
         # Average embedding → authorized voice profile
-        self._profile_embedding = np.mean(embeddings, axis=0).astype(np.float32)
+        self._profile_embedding = embedding_sum / valid_samples
         np.save(self.profile_path, self._profile_embedding)
 
         meta = {
-            "num_samples": len(embeddings),
+            "num_samples": valid_samples,
             "embedding_dim": int(self._profile_embedding.shape[0]),
             "threshold": SIMILARITY_THRESHOLD,
         }
@@ -141,8 +171,8 @@ class SpeakerAuthenticator:
 
         return {
             "success": True,
-            "message": f"Voice profile created from {len(embeddings)} samples.",
-            "num_samples": len(embeddings),
+            "message": f"Voice profile created from {valid_samples} samples.",
+            "num_samples": valid_samples,
         }
 
     def verify(self, audio: np.ndarray, sample_rate: int = 16000) -> dict:
@@ -159,6 +189,12 @@ class SpeakerAuthenticator:
                 "threshold": SIMILARITY_THRESHOLD,
                 "message": "No voice profile found. Please enroll first.",
             }
+
+        if not self._in_worker:
+            with tempfile.TemporaryDirectory(prefix="veyra-verify-") as directory:
+                audio_path = os.path.join(directory, "audio.npy")
+                np.save(audio_path, audio, allow_pickle=False)
+                return run_ai_worker("verify", str(sample_rate), audio_path)
 
         emb = self._embed(audio, sample_rate)
         if emb is None:
@@ -181,6 +217,24 @@ class SpeakerAuthenticator:
             "threshold": SIMILARITY_THRESHOLD,
             "message": "Access granted." if authorized else "Access denied — voice not recognized.",
         }
+
+    def verify_with_denoising(self, audio: np.ndarray, sample_rate: int = 16000) -> dict:
+        """Denoise and verify in one worker so native model runtimes stay isolated."""
+        if self._in_worker:
+            raise RuntimeError("verify_with_denoising must be called by the Flask process.")
+
+        with tempfile.TemporaryDirectory(prefix="veyra-process-") as directory:
+            audio_path = os.path.join(directory, "audio.npy")
+            cleaned_path = os.path.join(directory, "cleaned.npy")
+            np.save(audio_path, audio, allow_pickle=False)
+            result = run_ai_worker(
+                "process-audio",
+                str(sample_rate),
+                audio_path,
+                cleaned_path,
+            )
+            result["cleaned_audio"] = np.load(cleaned_path, allow_pickle=False)
+            return result
 
     def delete_profile(self) -> dict:
         """Delete the stored voice profile and metadata."""
